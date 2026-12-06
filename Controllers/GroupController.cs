@@ -29,7 +29,9 @@ public class GroupController : ControllerBase
     public async Task<IActionResult> Create([FromBody] CreateGroupRequest request)
     {
         var group = await _groupService.CreateGroupAsync(GetUserId(), request.Name, request.Currency);
-        return Ok(group);
+        return Ok(new GroupResponse(
+        group.Id, group.Name, group.Type, group.Currency, group.CreatedById,
+        new List<GroupMemberResponse>()));
     }
 
     [HttpGet]
