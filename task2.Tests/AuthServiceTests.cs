@@ -80,4 +80,64 @@ public class AuthServiceTests
         Assert.NotEmpty(result.Token); // Перевіряємо, що JWT-токен згенеровано
         Assert.Equal(user.Id.ToString(), result.UserId);
     }
+    [Fact]
+    public async Task RegisterAsync_ShouldReturnToken_WhenDataIsValid()
+    {
+        var dto = new RegisterDto { Email = "new@test.com", UserName = "newuser", Password = "Password1!", FullName = "New User" };
+        _userManagerMock.Setup(m => m.FindByEmailAsync(dto.Email)).ReturnsAsync((User)null!);
+        _userManagerMock.Setup(m => m.CreateAsync(It.IsAny<User>(), dto.Password)).ReturnsAsync(IdentityResult.Success);
+
+        var result = await _authService.RegisterAsync(dto);
+
+        Assert.NotEmpty(result.Token);
+        Assert.Equal("newuser", result.UserName);
+        Assert.Equal("New User", result.FullName);
+    }
+
+    [Fact]
+    public async Task RegisterAsync_ShouldUseUserNameAsFullName_WhenFullNameIsMissing()
+    {
+        var dto = new RegisterDto { Email = "new@test.com", UserName = "newuser", Password = "Password1!" };
+        _userManagerMock.Setup(m => m.FindByEmailAsync(dto.Email)).ReturnsAsync((User)null!);
+        _userManagerMock.Setup(m => m.CreateAsync(It.IsAny<User>(), dto.Password)).ReturnsAsync(IdentityResult.Success);
+
+        var result = await _authService.RegisterAsync(dto);
+
+        Assert.Equal("newuser", result.FullName);
+    }
+
+    [Fact]
+    public async Task RegisterAsync_ShouldThrowBadRequest_WhenCreateFails()
+    {
+        var dto = new RegisterDto { Email = "new@test.com", UserName = "newuser", Password = "weak" };
+        _userManagerMock.Setup(m => m.FindByEmailAsync(dto.Email)).ReturnsAsync((User)null!);
+        _userManagerMock.Setup(m => m.CreateAsync(It.IsAny<User>(), dto.Password))
+            .ReturnsAsync(IdentityResult.Failed(new IdentityError { Description = "Password too weak" }));
+
+        await Assert.ThrowsAsync<BadRequestException>(() => _authService.RegisterAsync(dto));
+    }
+
+    [Fact]
+    public async Task LoginAsync_ShouldThrowUnauthorized_WhenPasswordIsWrong()
+    {
+        var user = new User { Id = Guid.NewGuid(), UserName = "john", Email = "john@test.com" };
+        _userManagerMock.Setup(m => m.FindByNameAsync("john")).ReturnsAsync(user);
+        _userManagerMock.Setup(m => m.CheckPasswordAsync(user, "wrong")).ReturnsAsync(false);
+
+        await Assert.ThrowsAsync<UnauthorizedException>(() =>
+            _authService.LoginAsync(new LoginDto { UserNameOrEmail = "john", Password = "wrong" }));
+    }
+
+    [Fact]
+    public async Task LoginAsync_ShouldReturnToken_WhenLoggingInByUserName()
+    {
+        var user = new User { Id = Guid.NewGuid(), UserName = "john", Email = "john@test.com" };
+        _userManagerMock.Setup(m => m.FindByNameAsync("john")).ReturnsAsync(user);
+        _userManagerMock.Setup(m => m.CheckPasswordAsync(user, "Password1!")).ReturnsAsync(true);
+
+        var result = await _authService.LoginAsync(new LoginDto { UserNameOrEmail = "john", Password = "Password1!" });
+
+        Assert.NotEmpty(result.Token);
+        Assert.Equal("john", result.UserName);
+    }
 }

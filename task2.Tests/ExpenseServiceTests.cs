@@ -226,4 +226,204 @@ public class ExpenseServiceTests
 
         await Assert.ThrowsAsync<BadRequestException>(() => service.CreateAsync(request, u1));
     }
+    private static CreateExpenseRequest MakeRequest(
+    Guid? groupId, Guid payer, SplitType type, decimal amount, params SplitInputDto[] participants) =>
+    new(groupId, "Test", amount, "USD", null, DateOnly.FromDateTime(DateTime.UtcNow),
+        payer, type, participants.ToList());
+
+    [Fact]
+    public async Task CreateAsync_ExactSplit_ShouldSaveGivenAmounts()
+    {
+        var context = GetInMemoryDbContext();
+        var u1 = Guid.NewGuid();
+        var u2 = Guid.NewGuid();
+        var groupId = Guid.NewGuid();
+        SeedMembers(context, groupId, u1, u2);
+
+        var result = await new ExpenseService(context).CreateAsync(
+            MakeRequest(groupId, u1, SplitType.Exact, 100, new SplitInputDto(u1, Amount: 60), new SplitInputDto(u2, Amount: 40)), u1);
+
+        Assert.Equal(60m, result.Splits[0].AmountOwed);
+        Assert.Equal(40m, result.Splits[1].AmountOwed);
+    }
+
+    [Fact]
+    public async Task CreateAsync_SharesSplit_ShouldDivideByShares()
+    {
+        var context = GetInMemoryDbContext();
+        var u1 = Guid.NewGuid();
+        var u2 = Guid.NewGuid();
+        var groupId = Guid.NewGuid();
+        SeedMembers(context, groupId, u1, u2);
+
+        var result = await new ExpenseService(context).CreateAsync(
+            MakeRequest(groupId, u1, SplitType.Shares, 100, new SplitInputDto(u1, Shares: 1), new SplitInputDto(u2, Shares: 3)), u1);
+
+        Assert.Equal(25m, result.Splits[0].AmountOwed);
+        Assert.Equal(75m, result.Splits[1].AmountOwed);
+    }
+
+    [Fact]
+    public async Task CreateAsync_SharesSplit_ShouldThrow_WhenSharesAreNotPositive()
+    {
+        var context = GetInMemoryDbContext();
+        var u1 = Guid.NewGuid();
+        var u2 = Guid.NewGuid();
+        var groupId = Guid.NewGuid();
+        SeedMembers(context, groupId, u1, u2);
+
+        await Assert.ThrowsAsync<BadRequestException>(() => new ExpenseService(context).CreateAsync(
+            MakeRequest(groupId, u1, SplitType.Shares, 100, new SplitInputDto(u1, Shares: 0), new SplitInputDto(u2, Shares: 1)), u1));
+    }
+
+    [Fact]
+    public async Task CreateAsync_PercentageSplit_ShouldThrow_WhenPercentIsZero()
+    {
+        var context = GetInMemoryDbContext();
+        var u1 = Guid.NewGuid();
+        var u2 = Guid.NewGuid();
+        var groupId = Guid.NewGuid();
+        SeedMembers(context, groupId, u1, u2);
+
+        await Assert.ThrowsAsync<BadRequestException>(() => new ExpenseService(context).CreateAsync(
+            MakeRequest(groupId, u1, SplitType.Percentage, 100, new SplitInputDto(u1, Percent: 0), new SplitInputDto(u2, Percent: 100)), u1));
+    }
+
+    [Fact]
+    public async Task CreateAsync_ExactSplit_ShouldThrow_WhenAmountIsNegative()
+    {
+        var context = GetInMemoryDbContext();
+        var u1 = Guid.NewGuid();
+        var u2 = Guid.NewGuid();
+        var groupId = Guid.NewGuid();
+        SeedMembers(context, groupId, u1, u2);
+
+        await Assert.ThrowsAsync<BadRequestException>(() => new ExpenseService(context).CreateAsync(
+            MakeRequest(groupId, u1, SplitType.Exact, 100, new SplitInputDto(u1, Amount: 120), new SplitInputDto(u2, Amount: -20)), u1));
+    }
+
+    [Fact]
+    public async Task CreateAsync_ShouldThrow_WhenSplitTypeIsUnknown()
+    {
+        var context = GetInMemoryDbContext();
+        var u1 = Guid.NewGuid();
+        var groupId = Guid.NewGuid();
+        SeedMembers(context, groupId, u1);
+
+        await Assert.ThrowsAsync<BadRequestException>(() => new ExpenseService(context).CreateAsync(
+            MakeRequest(groupId, u1, (SplitType)99, 100, new SplitInputDto(u1)), u1));
+    }
+
+    [Fact]
+    public async Task CreateAsync_ShouldThrowForbidden_WhenUserIsNotInvolvedInPersonalExpense()
+    {
+        var context = GetInMemoryDbContext();
+        var payer = Guid.NewGuid();
+        var currentUser = Guid.NewGuid();
+
+        await Assert.ThrowsAsync<ForbiddenException>(() => new ExpenseService(context).CreateAsync(
+            MakeRequest(null, payer, SplitType.Equal, 100, new SplitInputDto(payer)), currentUser));
+    }
+
+    [Fact]
+    public async Task CreateAsync_ShouldCreatePersonalExpense_WhenUserIsPayer()
+    {
+        var context = GetInMemoryDbContext();
+        var u1 = Guid.NewGuid();
+        var u2 = Guid.NewGuid();
+
+        var result = await new ExpenseService(context).CreateAsync(
+            MakeRequest(null, u1, SplitType.Equal, 100, new SplitInputDto(u1), new SplitInputDto(u2)), u1);
+
+        Assert.Null(result.GroupId);
+        Assert.Equal(2, result.Splits.Count);
+    }
+
+    [Fact]
+    public async Task GetByIdAsync_ShouldReturnExpense_WhenUserIsGroupMember()
+    {
+        var context = GetInMemoryDbContext();
+        var u1 = Guid.NewGuid();
+        var groupId = Guid.NewGuid();
+        SeedMembers(context, groupId, u1);
+        var service = new ExpenseService(context);
+        var created = await service.CreateAsync(MakeRequest(groupId, u1, SplitType.Equal, 50, new SplitInputDto(u1)), u1);
+
+        var result = await service.GetByIdAsync(created.Id, u1);
+
+        Assert.Equal(created.Id, result.Id);
+    }
+
+    [Fact]
+    public async Task GetByIdAsync_ShouldThrowForbidden_WhenUserIsNotGroupMember()
+    {
+        var context = GetInMemoryDbContext();
+        var u1 = Guid.NewGuid();
+        var groupId = Guid.NewGuid();
+        SeedMembers(context, groupId, u1);
+        var service = new ExpenseService(context);
+        var created = await service.CreateAsync(MakeRequest(groupId, u1, SplitType.Equal, 50, new SplitInputDto(u1) ), u1);
+
+        await Assert.ThrowsAsync<ForbiddenException>(() => service.GetByIdAsync(created.Id, Guid.NewGuid()));
+    }
+
+    [Fact]
+    public async Task GetByIdAsync_ShouldThrowForbidden_WhenPersonalExpenseIsNotYours()
+    {
+        var context = GetInMemoryDbContext();
+        var u1 = Guid.NewGuid();
+        var u2 = Guid.NewGuid();
+        var service = new ExpenseService(context);
+        var created = await service.CreateAsync(MakeRequest(null, u1, SplitType.Equal, 50, new SplitInputDto(u1), new SplitInputDto(u2)), u1);
+
+        await Assert.ThrowsAsync<ForbiddenException>(() => service.GetByIdAsync(created.Id, Guid.NewGuid()));
+    }
+
+    [Fact]
+    public async Task GetByIdAsync_ShouldReturnPersonalExpense_ForParticipant()
+    {
+        var context = GetInMemoryDbContext();
+        var u1 = Guid.NewGuid();
+        var u2 = Guid.NewGuid();
+        var service = new ExpenseService(context);
+        var created = await service.CreateAsync(MakeRequest(null, u1, SplitType.Equal, 50, new SplitInputDto(u1), new SplitInputDto(u2)), u1);
+
+        var result = await service.GetByIdAsync(created.Id, u2);
+
+        Assert.Equal(created.Id, result.Id);
+    }
+
+    [Fact]
+    public async Task GetByGroupIdAsync_ShouldReturnGroupExpenses_ForMember()
+    {
+        var context = GetInMemoryDbContext();
+        var u1 = Guid.NewGuid();
+        var groupId = Guid.NewGuid();
+        SeedMembers(context, groupId, u1);
+        var service = new ExpenseService(context);
+        await service.CreateAsync(MakeRequest(groupId, u1, SplitType.Equal, 50, new SplitInputDto(u1)), u1);
+
+        var result = (await service.GetByGroupIdAsync(groupId, u1)).ToList();
+
+        Assert.Single(result);
+    }
+
+    [Fact]
+    public async Task GetAllAsync_ShouldReturnOnlyUsersExpenses()
+    {
+        var context = GetInMemoryDbContext();
+        var u1 = Guid.NewGuid();
+        var service = new ExpenseService(context);
+        await service.CreateAsync(MakeRequest(null, u1, SplitType.Equal, 50, new SplitInputDto(u1)), u1);
+
+        Assert.Single(await service.GetAllAsync(u1));
+        Assert.Empty(await service.GetAllAsync(Guid.NewGuid()));
+    }
+
+    [Fact]
+    public async Task DeleteAsync_ShouldThrowNotFound_WhenExpenseDoesNotExist()
+    {
+        await Assert.ThrowsAsync<NotFoundException>(() =>
+            new ExpenseService(GetInMemoryDbContext()).DeleteAsync(Guid.NewGuid(), Guid.NewGuid()));
+    }
 }
