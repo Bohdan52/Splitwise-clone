@@ -39,5 +39,9 @@ public record ExpenseResponse(
     Guid CreatedById,
     SplitType SplitType,
     DateTime CreatedAt,
-    List<ExpenseSplitResponse> Splits
+    List<ExpenseSplitResponse> Splits,
+    decimal OriginalAmount,
+    string OriginalCurrency,
+    decimal ExchangeRate,
+    string GroupCurrency
 );
