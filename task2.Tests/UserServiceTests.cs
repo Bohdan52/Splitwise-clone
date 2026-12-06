@@ -81,4 +81,49 @@ public class UserServiceTests
 
         await Assert.ThrowsAsync<BadRequestException>(() => service.UpdateAsync(user.Id, request));
     }
+    [Fact]
+    public async Task GetByIdAsync_ShouldReturnUser_WhenExists()
+    {
+        var user = new User { Id = Guid.NewGuid(), Email = "a@b.com", FullName = "John", DefaultCurrency = "USD" };
+        var manager = GetMockUserManager();
+        manager.Setup(x => x.FindByIdAsync(user.Id.ToString())).ReturnsAsync(user);
+
+        var result = await new UserService(manager.Object).GetByIdAsync(user.Id);
+
+        Assert.Equal(user.Id, result.Id);
+        Assert.Equal("a@b.com", result.Email);
+        Assert.Equal("John", result.FullName);
+        Assert.Equal("USD", result.DefaultCurrency);
+    }
+
+    [Fact]
+    public async Task UpdateAsync_ShouldThrowNotFound_WhenUserDoesNotExist()
+    {
+        var manager = GetMockUserManager();
+        manager.Setup(x => x.FindByIdAsync(It.IsAny<string>())).ReturnsAsync((User)null!);
+
+        await Assert.ThrowsAsync<NotFoundException>(() =>
+            new UserService(manager.Object).UpdateAsync(Guid.NewGuid(), new UpdateUserRequest("a@b.com", "Name", "USD")));
+    }
+
+    [Fact]
+    public async Task DeleteAsync_ShouldThrowNotFound_WhenUserDoesNotExist()
+    {
+        var manager = GetMockUserManager();
+        manager.Setup(x => x.FindByIdAsync(It.IsAny<string>())).ReturnsAsync((User)null!);
+
+        await Assert.ThrowsAsync<NotFoundException>(() => new UserService(manager.Object).DeleteAsync(Guid.NewGuid()));
+    }
+
+    [Fact]
+    public async Task DeleteAsync_ShouldThrowBadRequest_WhenDeleteFails()
+    {
+        var user = new User { Id = Guid.NewGuid() };
+        var manager = GetMockUserManager();
+        manager.Setup(x => x.FindByIdAsync(user.Id.ToString())).ReturnsAsync(user);
+        manager.Setup(x => x.DeleteAsync(user))
+            .ReturnsAsync(IdentityResult.Failed(new IdentityError { Description = "Error" }));
+
+        await Assert.ThrowsAsync<BadRequestException>(() => new UserService(manager.Object).DeleteAsync(user.Id));
+    }
 }

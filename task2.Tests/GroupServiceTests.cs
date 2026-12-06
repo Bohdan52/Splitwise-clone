@@ -103,4 +103,110 @@ public class GroupServiceTests
 
         await Assert.ThrowsAsync<NotFoundException>(() => service.AddMemberAsync(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid()));
     }
+    private (SplitwiseDbContext Context, Guid GroupId, Guid AdminId) SeedGroup()
+    {
+        var context = GetInMemoryDbContext();
+        var groupId = Guid.NewGuid();
+        var adminId = Guid.NewGuid();
+        context.Groups.Add(new Group { Id = groupId, Name = "Test", Currency = "USD", CreatedById = adminId });
+        context.GroupMembers.Add(new GroupMember
+        { Id = Guid.NewGuid(), GroupId = groupId, UserId = adminId, Role = MemberRole.Admin });
+        context.SaveChanges();
+        return (context, groupId, adminId);
+    }
+
+    [Fact]
+    public async Task GetUserGroupsAsync_ShouldReturnOnlyUsersGroups()
+    {
+        var (context, groupId, adminId) = SeedGroup();
+        var otherGroupId = Guid.NewGuid();
+        var other = Guid.NewGuid();
+        context.Groups.Add(new Group { Id = otherGroupId, Name = "Other", Currency = "USD", CreatedById = other });
+        context.GroupMembers.Add(new GroupMember
+        { Id = Guid.NewGuid(), GroupId = otherGroupId, UserId = other, Role = MemberRole.Admin });
+        await context.SaveChangesAsync();
+
+        var result = (await new GroupService(context).GetUserGroupsAsync(adminId)).ToList();
+
+        Assert.Single(result);
+        Assert.Equal(groupId, result[0].Id);
+    }
+
+    [Fact]
+    public async Task AddMemberAsync_ShouldThrowForbidden_WhenRequesterIsNotAdmin()
+    {
+        var (context, groupId, _) = SeedGroup();
+        var member = Guid.NewGuid();
+        context.GroupMembers.Add(new GroupMember
+        { Id = Guid.NewGuid(), GroupId = groupId, UserId = member, Role = MemberRole.Member });
+        await context.SaveChangesAsync();
+
+        await Assert.ThrowsAsync<ForbiddenException>(() =>
+            new GroupService(context).AddMemberAsync(groupId, Guid.NewGuid(), member));
+    }
+
+    [Fact]
+    public async Task AddMemberAsync_ShouldThrowNotFound_WhenUserDoesNotExist()
+    {
+        var (context, groupId, adminId) = SeedGroup();
+
+        await Assert.ThrowsAsync<NotFoundException>(() =>
+            new GroupService(context).AddMemberAsync(groupId, Guid.NewGuid(), adminId));
+    }
+
+    [Fact]
+    public async Task AddMemberAsync_ShouldThrowConflict_WhenUserIsAlreadyMember()
+    {
+        var (context, groupId, adminId) = SeedGroup();
+        var userId = Guid.NewGuid();
+        context.Users.Add(new User { Id = userId, UserName = "u", Email = "u@test.com", FullName = "U" });
+        context.GroupMembers.Add(new GroupMember
+        { Id = Guid.NewGuid(), GroupId = groupId, UserId = userId, Role = MemberRole.Member });
+        await context.SaveChangesAsync();
+
+        await Assert.ThrowsAsync<ConflictException>(() =>
+            new GroupService(context).AddMemberAsync(groupId, userId, adminId));
+    }
+
+    [Fact]
+    public async Task RemoveMemberAsync_ShouldThrowNotFound_WhenGroupDoesNotExist()
+    {
+        await Assert.ThrowsAsync<NotFoundException>(() =>
+            new GroupService(GetInMemoryDbContext()).RemoveMemberAsync(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid()));
+    }
+
+    [Fact]
+    public async Task RemoveMemberAsync_ShouldThrowBadRequest_WhenAdminRemovesThemselves()
+    {
+        var (context, groupId, adminId) = SeedGroup();
+
+        await Assert.ThrowsAsync<BadRequestException>(() =>
+            new GroupService(context).RemoveMemberAsync(groupId, adminId, adminId));
+    }
+
+    [Fact]
+    public async Task RemoveMemberAsync_ShouldThrowNotFound_WhenTargetIsNotMember()
+    {
+        var (context, groupId, adminId) = SeedGroup();
+
+        await Assert.ThrowsAsync<NotFoundException>(() =>
+            new GroupService(context).RemoveMemberAsync(groupId, Guid.NewGuid(), adminId));
+    }
+
+    [Fact]
+    public async Task EnsureUserInGroupAsync_ShouldPass_WhenUserIsMember()
+    {
+        var (context, groupId, adminId) = SeedGroup();
+
+        await new GroupService(context).EnsureUserInGroupAsync(groupId, adminId);
+    }
+
+    [Fact]
+    public async Task EnsureUserInGroupAsync_ShouldThrowForbidden_WhenUserIsNotMember()
+    {
+        var (context, groupId, _) = SeedGroup();
+
+        await Assert.ThrowsAsync<ForbiddenException>(() =>
+            new GroupService(context).EnsureUserInGroupAsync(groupId, Guid.NewGuid()));
+    }
 }
