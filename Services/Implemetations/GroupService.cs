@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using task2.Data;
 using task2.Domain.Entities;
 using task2.Domain.Enums;
+using task2.Domain;
 using task2.Services.Interfaces;
 using task2.Exceptions;
 
@@ -18,6 +19,9 @@ public class GroupService : IGroupService
 
     public async Task<Group> CreateGroupAsync(Guid userId, string name, string currency)
     {
+        if (!CurrencyCode.IsValid(currency))
+            throw new BadRequestException("Currency must be a 3-letter ISO 4217 code (e.g. UAH).");
+
         var group = new Group
         {
             Id = Guid.NewGuid(),

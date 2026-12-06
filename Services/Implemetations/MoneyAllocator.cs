@@ -2,6 +2,9 @@
 
 internal static class MoneyAllocator
 {
+    public static decimal Round2(decimal value) =>
+    Math.Round(value, 2, MidpointRounding.AwayFromZero);
+        
     public static decimal[] Allocate(decimal total, IReadOnlyList<decimal> weights)
     {
         var totalCents = (long)Math.Round(total * 100m, MidpointRounding.AwayFromZero);

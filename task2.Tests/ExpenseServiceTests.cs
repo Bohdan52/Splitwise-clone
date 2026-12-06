@@ -6,6 +6,10 @@ using task2.Dtos;
 using task2.Services.Implementations;
 using Xunit;
 using task2.Exceptions;
+using Microsoft.Extensions.Options;
+using Moq;
+using task2.Configuration;
+using task2.Services.Interfaces;
 
 namespace task2.Tests;
 
@@ -19,19 +23,29 @@ public class ExpenseServiceTests
         return new SplitwiseDbContext(options);
     }
 
+    // Сервіс бере валюту з групи, тож сама група має існувати (валюта "USD").
     private static void SeedMembers(SplitwiseDbContext context, Guid groupId, params Guid[] userIds)
     {
+        context.Groups.Add(new Group { Id = groupId, Name = "Test group", Currency = "USD", CreatedById = Guid.NewGuid() });
         foreach (var id in userIds)
             context.GroupMembers.Add(new GroupMember
             { Id = Guid.NewGuid(), GroupId = groupId, UserId = id, Role = MemberRole.Member });
         context.SaveChanges();
     }
 
+    // Усі ці тести працюють у валюті "USD" і створюють витрати в тій самій валюті,
+    // тож провайдер курсів (Strict-мок без налаштувань) не має викликатись.
+    private static ExpenseService CreateService(SplitwiseDbContext context)
+    {
+        var rates = new Mock<ICurrencyRateProvider>(MockBehavior.Strict);
+        return new ExpenseService(context, rates.Object, Options.Create(new CurrencyOptions { Default = "USD" }));
+    }
+
     [Fact]
     public async Task CreateAsync_EqualSplit_ShouldDivideAmountEqually()
     {
         var context = GetInMemoryDbContext();
-        var service = new ExpenseService(context);
+        var service = CreateService(context);
         var groupId = Guid.NewGuid();
         var payer = Guid.NewGuid();
         var user2Id = Guid.NewGuid();
@@ -39,9 +53,9 @@ public class ExpenseServiceTests
 
         var request = new CreateExpenseRequest(
             GroupId: groupId,
-            Description: "Pizza", 
+            Description: "Pizza",
             Amount: 100, Currency: "USD", Category: "Food",
-            Date: DateOnly.FromDateTime(DateTime.UtcNow), 
+            Date: DateOnly.FromDateTime(DateTime.UtcNow),
             PaidById: payer, SplitType: SplitType.Equal,
             Participants: new List<SplitInputDto> { new SplitInputDto(payer), new SplitInputDto(user2Id) }
         );
@@ -57,7 +71,7 @@ public class ExpenseServiceTests
     public async Task CreateAsync_PercentageSplit_ShouldCalculateCorrectly()
     {
         var context = GetInMemoryDbContext();
-        var service = new ExpenseService(context);
+        var service = CreateService(context);
         var currentUserId = Guid.NewGuid();
         var groupId = Guid.NewGuid();
         var user2Id = Guid.NewGuid();
@@ -84,7 +98,7 @@ public class ExpenseServiceTests
     public async Task GetByIdAsync_ShouldThrow_WhenExpenseNotFound()
     {
         var context = GetInMemoryDbContext();
-        var service = new ExpenseService(context);
+        var service = CreateService(context);
 
         await Assert.ThrowsAsync<NotFoundException>(() => service.GetByIdAsync(Guid.NewGuid(), Guid.NewGuid()));
     }
@@ -93,7 +107,7 @@ public class ExpenseServiceTests
     public async Task DeleteAsync_ShouldDelete_WhenUserIsCreator()
     {
         var context = GetInMemoryDbContext();
-        var service = new ExpenseService(context);
+        var service = CreateService(context);
         var userId = Guid.NewGuid();
         var expenseId = Guid.NewGuid();
 
@@ -121,7 +135,7 @@ public class ExpenseServiceTests
     public async Task DeleteAsync_ShouldThrow_WhenUserIsNotCreator()
     {
         var context = GetInMemoryDbContext();
-        var service = new ExpenseService(context);
+        var service = CreateService(context);
 
         context.Expenses.Add(new Expense
         {
@@ -145,7 +159,7 @@ public class ExpenseServiceTests
     [Fact]
     public async Task GetByGroupIdAsync_ShouldThrow_WhenUserIsNotMember()
     {
-        var service = new ExpenseService(GetInMemoryDbContext());
+        var service = CreateService(GetInMemoryDbContext());
 
         await Assert.ThrowsAsync<ForbiddenException>(
             () => service.GetByGroupIdAsync(Guid.NewGuid(), Guid.NewGuid()));
@@ -155,7 +169,7 @@ public class ExpenseServiceTests
     public async Task CreateAsync_ShouldThrow_WhenParticipantIsNotInGroup()
     {
         var context = GetInMemoryDbContext();
-        var service = new ExpenseService(context);
+        var service = CreateService(context);
         var groupId = Guid.NewGuid();
         var payer = Guid.NewGuid();
         SeedMembers(context, groupId, payer);
@@ -171,7 +185,7 @@ public class ExpenseServiceTests
     public async Task CreateAsync_EqualSplit_ShouldNotLoseCents()
     {
         var context = GetInMemoryDbContext();
-        var service = new ExpenseService(context);
+        var service = CreateService(context);
 
         var groupId = Guid.NewGuid();
         var u1 = Guid.NewGuid();
@@ -193,7 +207,7 @@ public class ExpenseServiceTests
     public async Task CreateAsync_ExactSplit_ShouldThrow_WhenAmountsDoNotMatchTotal()
     {
         var context = GetInMemoryDbContext();
-        var service = new ExpenseService(context);
+        var service = CreateService(context);
 
         var groupId = Guid.NewGuid();
         var u1 = Guid.NewGuid();
@@ -212,7 +226,7 @@ public class ExpenseServiceTests
     public async Task CreateAsync_PercentageSplit_ShouldThrow_WhenPercentsDoNotSumTo100()
     {
         var context = GetInMemoryDbContext();
-        var service = new ExpenseService(context);
+        var service = CreateService(context);
 
         var groupId = Guid.NewGuid();
         var u1 = Guid.NewGuid();
@@ -240,7 +254,7 @@ public class ExpenseServiceTests
         var groupId = Guid.NewGuid();
         SeedMembers(context, groupId, u1, u2);
 
-        var result = await new ExpenseService(context).CreateAsync(
+        var result = await CreateService(context).CreateAsync(
             MakeRequest(groupId, u1, SplitType.Exact, 100, new SplitInputDto(u1, Amount: 60), new SplitInputDto(u2, Amount: 40)), u1);
 
         Assert.Equal(60m, result.Splits[0].AmountOwed);
@@ -256,7 +270,7 @@ public class ExpenseServiceTests
         var groupId = Guid.NewGuid();
         SeedMembers(context, groupId, u1, u2);
 
-        var result = await new ExpenseService(context).CreateAsync(
+        var result = await CreateService(context).CreateAsync(
             MakeRequest(groupId, u1, SplitType.Shares, 100, new SplitInputDto(u1, Shares: 1), new SplitInputDto(u2, Shares: 3)), u1);
 
         Assert.Equal(25m, result.Splits[0].AmountOwed);
@@ -272,7 +286,7 @@ public class ExpenseServiceTests
         var groupId = Guid.NewGuid();
         SeedMembers(context, groupId, u1, u2);
 
-        await Assert.ThrowsAsync<BadRequestException>(() => new ExpenseService(context).CreateAsync(
+        await Assert.ThrowsAsync<BadRequestException>(() => CreateService(context).CreateAsync(
             MakeRequest(groupId, u1, SplitType.Shares, 100, new SplitInputDto(u1, Shares: 0), new SplitInputDto(u2, Shares: 1)), u1));
     }
 
@@ -285,7 +299,7 @@ public class ExpenseServiceTests
         var groupId = Guid.NewGuid();
         SeedMembers(context, groupId, u1, u2);
 
-        await Assert.ThrowsAsync<BadRequestException>(() => new ExpenseService(context).CreateAsync(
+        await Assert.ThrowsAsync<BadRequestException>(() => CreateService(context).CreateAsync(
             MakeRequest(groupId, u1, SplitType.Percentage, 100, new SplitInputDto(u1, Percent: 0), new SplitInputDto(u2, Percent: 100)), u1));
     }
 
@@ -298,7 +312,7 @@ public class ExpenseServiceTests
         var groupId = Guid.NewGuid();
         SeedMembers(context, groupId, u1, u2);
 
-        await Assert.ThrowsAsync<BadRequestException>(() => new ExpenseService(context).CreateAsync(
+        await Assert.ThrowsAsync<BadRequestException>(() => CreateService(context).CreateAsync(
             MakeRequest(groupId, u1, SplitType.Exact, 100, new SplitInputDto(u1, Amount: 120), new SplitInputDto(u2, Amount: -20)), u1));
     }
 
@@ -310,7 +324,7 @@ public class ExpenseServiceTests
         var groupId = Guid.NewGuid();
         SeedMembers(context, groupId, u1);
 
-        await Assert.ThrowsAsync<BadRequestException>(() => new ExpenseService(context).CreateAsync(
+        await Assert.ThrowsAsync<BadRequestException>(() => CreateService(context).CreateAsync(
             MakeRequest(groupId, u1, (SplitType)99, 100, new SplitInputDto(u1)), u1));
     }
 
@@ -321,7 +335,7 @@ public class ExpenseServiceTests
         var payer = Guid.NewGuid();
         var currentUser = Guid.NewGuid();
 
-        await Assert.ThrowsAsync<ForbiddenException>(() => new ExpenseService(context).CreateAsync(
+        await Assert.ThrowsAsync<ForbiddenException>(() => CreateService(context).CreateAsync(
             MakeRequest(null, payer, SplitType.Equal, 100, new SplitInputDto(payer)), currentUser));
     }
 
@@ -332,7 +346,7 @@ public class ExpenseServiceTests
         var u1 = Guid.NewGuid();
         var u2 = Guid.NewGuid();
 
-        var result = await new ExpenseService(context).CreateAsync(
+        var result = await CreateService(context).CreateAsync(
             MakeRequest(null, u1, SplitType.Equal, 100, new SplitInputDto(u1), new SplitInputDto(u2)), u1);
 
         Assert.Null(result.GroupId);
@@ -346,7 +360,7 @@ public class ExpenseServiceTests
         var u1 = Guid.NewGuid();
         var groupId = Guid.NewGuid();
         SeedMembers(context, groupId, u1);
-        var service = new ExpenseService(context);
+        var service = CreateService(context);
         var created = await service.CreateAsync(MakeRequest(groupId, u1, SplitType.Equal, 50, new SplitInputDto(u1)), u1);
 
         var result = await service.GetByIdAsync(created.Id, u1);
@@ -361,8 +375,8 @@ public class ExpenseServiceTests
         var u1 = Guid.NewGuid();
         var groupId = Guid.NewGuid();
         SeedMembers(context, groupId, u1);
-        var service = new ExpenseService(context);
-        var created = await service.CreateAsync(MakeRequest(groupId, u1, SplitType.Equal, 50, new SplitInputDto(u1) ), u1);
+        var service = CreateService(context);
+        var created = await service.CreateAsync(MakeRequest(groupId, u1, SplitType.Equal, 50, new SplitInputDto(u1)), u1);
 
         await Assert.ThrowsAsync<ForbiddenException>(() => service.GetByIdAsync(created.Id, Guid.NewGuid()));
     }
@@ -373,7 +387,7 @@ public class ExpenseServiceTests
         var context = GetInMemoryDbContext();
         var u1 = Guid.NewGuid();
         var u2 = Guid.NewGuid();
-        var service = new ExpenseService(context);
+        var service = CreateService(context);
         var created = await service.CreateAsync(MakeRequest(null, u1, SplitType.Equal, 50, new SplitInputDto(u1), new SplitInputDto(u2)), u1);
 
         await Assert.ThrowsAsync<ForbiddenException>(() => service.GetByIdAsync(created.Id, Guid.NewGuid()));
@@ -385,7 +399,7 @@ public class ExpenseServiceTests
         var context = GetInMemoryDbContext();
         var u1 = Guid.NewGuid();
         var u2 = Guid.NewGuid();
-        var service = new ExpenseService(context);
+        var service = CreateService(context);
         var created = await service.CreateAsync(MakeRequest(null, u1, SplitType.Equal, 50, new SplitInputDto(u1), new SplitInputDto(u2)), u1);
 
         var result = await service.GetByIdAsync(created.Id, u2);
@@ -400,7 +414,7 @@ public class ExpenseServiceTests
         var u1 = Guid.NewGuid();
         var groupId = Guid.NewGuid();
         SeedMembers(context, groupId, u1);
-        var service = new ExpenseService(context);
+        var service = CreateService(context);
         await service.CreateAsync(MakeRequest(groupId, u1, SplitType.Equal, 50, new SplitInputDto(u1)), u1);
 
         var result = (await service.GetByGroupIdAsync(groupId, u1)).ToList();
@@ -413,7 +427,7 @@ public class ExpenseServiceTests
     {
         var context = GetInMemoryDbContext();
         var u1 = Guid.NewGuid();
-        var service = new ExpenseService(context);
+        var service = CreateService(context);
         await service.CreateAsync(MakeRequest(null, u1, SplitType.Equal, 50, new SplitInputDto(u1)), u1);
 
         Assert.Single(await service.GetAllAsync(u1));
@@ -424,6 +438,7 @@ public class ExpenseServiceTests
     public async Task DeleteAsync_ShouldThrowNotFound_WhenExpenseDoesNotExist()
     {
         await Assert.ThrowsAsync<NotFoundException>(() =>
-            new ExpenseService(GetInMemoryDbContext()).DeleteAsync(Guid.NewGuid(), Guid.NewGuid()));
+            CreateService(GetInMemoryDbContext()).DeleteAsync(Guid.NewGuid(), Guid.NewGuid()));
     }
+
 }

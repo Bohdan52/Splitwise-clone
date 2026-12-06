@@ -12,6 +12,9 @@ using task2.Middleware;
 using task2.Services.Implementations;
 using task2.Services.Interfaces;
 using task2.Validators;
+using Microsoft.Extensions.Options;
+using task2.Configuration;
+using task2.Domain;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -59,6 +62,32 @@ builder.Services.AddScoped<IExpenseService, ExpenseService>();
 builder.Services.AddScoped<IUserService, UserService>();
 builder.Services.AddScoped<ISettlementService, SettlementService>();
 builder.Services.AddScoped<IBalanceService, BalanceService>();
+
+// Валюти і курси НБУ
+builder.Services.AddOptions<NbuOptions>()
+    .Bind(builder.Configuration.GetSection(NbuOptions.SectionName))
+    .Validate(o => Uri.TryCreate(o.BaseUrl, UriKind.Absolute, out _), "Nbu:BaseUrl must be an absolute URL.")
+    .ValidateOnStart();
+builder.Services.AddOptions<CurrencyOptions>()
+    .Bind(builder.Configuration.GetSection(CurrencyOptions.SectionName))
+    .Validate(o => CurrencyCode.IsValid(o.Default), "Currency:Default must be a 3-letter ISO 4217 code.")
+    .ValidateOnStart();
+
+builder.Services.AddMemoryCache();
+builder.Services.AddSingleton(TimeProvider.System);
+
+builder.Services.AddHttpClient<ICurrencyRateProvider, NbuRateProvider>((sp, client) =>
+{
+    var baseUrl = sp.GetRequiredService<IOptions<NbuOptions>>().Value.BaseUrl;
+    client.BaseAddress = new Uri(baseUrl.TrimEnd('/') + "/");
+})
+    .AddStandardResilienceHandler(options =>
+    {
+        options.AttemptTimeout.Timeout = TimeSpan.FromSeconds(5);
+        options.TotalRequestTimeout.Timeout = TimeSpan.FromSeconds(20);
+        options.Retry.MaxRetryAttempts = 3;
+        options.Retry.Delay = TimeSpan.FromMilliseconds(500);
+    });
 
 builder.Services.AddFluentValidationAutoValidation();
 builder.Services.AddValidatorsFromAssemblyContaining<RegisterDtoValidator>();

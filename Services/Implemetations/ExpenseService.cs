@@ -1,5 +1,8 @@
 ﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+using task2.Configuration;
 using task2.Data;
+using task2.Domain;
 using task2.Domain.Entities;
 using task2.Domain.Enums;
 using task2.Dtos;
@@ -7,25 +10,33 @@ using task2.Exceptions;
 using task2.Services.Implemetations;
 using task2.Services.Interfaces;
 
+
 namespace task2.Services.Implementations;
 
 public class ExpenseService : IExpenseService
 {
     private readonly SplitwiseDbContext _context;
+    private readonly ICurrencyRateProvider _rates;
+    private readonly CurrencyOptions _currencyOptions;
 
-    public ExpenseService(SplitwiseDbContext context)
+    public ExpenseService(
+        SplitwiseDbContext context,
+        ICurrencyRateProvider rates,
+        IOptions<CurrencyOptions> currencyOptions)
     {
         _context = context;
+        _rates = rates;
+        _currencyOptions = currencyOptions.Value;
     }
 
-    public async Task<IEnumerable<ExpenseResponse>> GetAllAsync(Guid currentUserId) 
-    { 
+    public async Task<IEnumerable<ExpenseResponse>> GetAllAsync(Guid currentUserId)
+    {
         var expenses = await _context.Expenses
             .Include(e => e.Splits)
-            .Where(e => e.PaidById == currentUserId 
+            .Where(e => e.PaidById == currentUserId
                 || e.Splits.Any(s => s.UserId == currentUserId)
                 || e.GroupId == null &&
-                     _context.GroupMembers.Any(m => m.GroupId == e.GroupId && m.UserId == currentUserId))   
+                     _context.GroupMembers.Any(m => m.GroupId == e.GroupId && m.UserId == currentUserId))
             .ToListAsync();
 
         return expenses.Select(MapToResponse);
@@ -33,7 +44,6 @@ public class ExpenseService : IExpenseService
 
     public async Task<ExpenseResponse> GetByIdAsync(Guid id, Guid currentUserId)
     {
-
         var expense = await _context.Expenses
             .Include(e => e.Splits)
             .FirstOrDefaultAsync(e => e.Id == id);
@@ -57,12 +67,26 @@ public class ExpenseService : IExpenseService
     public async Task<ExpenseResponse> CreateAsync(CreateExpenseRequest request, Guid currentUserId)
     {
         await EnsureValidParticipantsAsync(request, currentUserId);
+
+        ValidateSplitInput(request);
+
+        var groupCurrency = await ResolveGroupCurrencyAsync(request.GroupId);
+        var originalCurrency = ResolveOriginalCurrency(request.Currency, groupCurrency);
+        var rate = originalCurrency == groupCurrency
+            ? 1m
+            : await _rates.GetRateAsync(originalCurrency, groupCurrency, request.Date);
+
+        var total = MoneyAllocator.Round2(request.Amount * rate);
+
         var expense = new Expense
         {
             Id = Guid.NewGuid(),
             Description = request.Description,
-            Amount = request.Amount,
-            Currency = request.Currency,
+            Amount = total,
+            Currency = groupCurrency,
+            OriginalAmount = request.Amount,
+            OriginalCurrency = originalCurrency,
+            ExchangeRate = rate,
             Category = request.Category,
             Date = request.Date,
             GroupId = request.GroupId,
@@ -72,7 +96,7 @@ public class ExpenseService : IExpenseService
             CreatedAt = DateTime.UtcNow
         };
 
-        var calculatedSplits = CalculateSplits(request, expense.Id);
+        var calculatedSplits = CalculateSplits(request, expense.Id, total, rate);
 
         _context.Expenses.Add(expense);
         _context.ExpenseSplits.AddRange(calculatedSplits);
@@ -96,7 +120,45 @@ public class ExpenseService : IExpenseService
         await _context.SaveChangesAsync();
     }
 
-    private List<ExpenseSplit> CalculateSplits(CreateExpenseRequest request, Guid expenseId)
+    private static void ValidateSplitInput(CreateExpenseRequest request)
+    {
+        var participants = request.Participants;
+        if (participants == null || participants.Count == 0)
+            return;
+
+        switch (request.SplitType)
+        {
+            case SplitType.Equal:
+                break;
+
+            case SplitType.Exact:
+                var amounts = participants.Select(p => p.Amount ?? 0).ToArray();
+                if (amounts.Any(a => a < 0 || decimal.Round(a, 2) != a))
+                    throw new BadRequestException("The participants' amounts must be non-negative and have no more than 2 decimal places.");
+                if (amounts.Sum() != request.Amount)
+                    throw new BadRequestException("The sum of participants' amounts must equal the expense amount.");
+                break;
+
+            case SplitType.Percentage:
+                var percents = participants.Select(p => p.Percent ?? 0).ToList();
+                if (percents.Any(p => p <= 0))
+                    throw new BadRequestException("The percentage of each participant must be greater than zero.");
+                if (percents.Sum() != 100m)
+                    throw new BadRequestException("The percentages of participants must add up to 100.");
+                break;
+
+            case SplitType.Shares:
+                var shares = participants.Select(p => p.Shares ?? 1).ToList();
+                if (shares.Any(s => s <= 0))
+                    throw new BadRequestException("The number of shares for each participant must be greater than zero.");
+                break;
+
+            default:
+                throw new BadRequestException("Unknown split type.");
+        }
+    }
+
+    private List<ExpenseSplit> CalculateSplits(CreateExpenseRequest request, Guid expenseId, decimal total, decimal rate)
     {
         var participants = request.Participants;
         if (participants == null || participants.Count == 0)
@@ -107,31 +169,22 @@ public class ExpenseService : IExpenseService
         switch (request.SplitType)
         {
             case SplitType.Equal:
-                owed = MoneyAllocator.Allocate(request.Amount, participants.Select(_ => 1m).ToList());
+                owed = MoneyAllocator.Allocate(total, participants.Select(_ => 1m).ToList());
                 break;
 
             case SplitType.Exact:
-                owed = participants.Select(p => p.Amount ?? 0).ToArray();
-                if (owed.Any(a => a < 0 || decimal.Round(a, 2) != a))
-                    throw new BadRequestException("The participants' amounts must be non-negative and have no more than 2 decimal places.");
-                if (owed.Sum() != request.Amount)
-                    throw new BadRequestException("The sum of participants' amounts must equal the expense amount.");
+                owed = participants.Select(p => MoneyAllocator.Round2((p.Amount ?? 0) * rate)).ToArray();
+                var diff = total - owed.Sum();
+                if (diff != 0)
+                    owed[Array.IndexOf(owed, owed.Max())] += diff;
                 break;
 
             case SplitType.Percentage:
-                var percents = participants.Select(p => p.Percent ?? 0).ToList();
-                if (percents.Any(p => p <= 0))
-                    throw new BadRequestException("The percentage of each participant must be greater than zero.");
-                if (percents.Sum() != 100m)
-                    throw new BadRequestException("The percentages of participants must add up to 100.");
-                owed = MoneyAllocator.Allocate(request.Amount, percents);
+                owed = MoneyAllocator.Allocate(total, participants.Select(p => p.Percent ?? 0).ToList());
                 break;
 
             case SplitType.Shares:
-                var shares = participants.Select(p => p.Shares ?? 1).ToList();
-                if (shares.Any(s => s <= 0))
-                    throw new BadRequestException("The number of shares for each participant must be greater than zero.");
-                owed = MoneyAllocator.Allocate(request.Amount, shares);
+                owed = MoneyAllocator.Allocate(total, participants.Select(p => p.Shares ?? 1).ToList());
                 break;
 
             default:
@@ -168,9 +221,39 @@ public class ExpenseService : IExpenseService
                 s.UserId,
                 s.AmountOwed,
                 s.ShareValue
-            )).ToList() ?? new List<ExpenseSplitResponse>()
+            )).ToList() ?? new List<ExpenseSplitResponse>(),
+            e.OriginalAmount,
+            e.OriginalCurrency,
+            e.ExchangeRate,
+            e.Currency
         );
     }
+
+    private async Task<string> ResolveGroupCurrencyAsync(Guid? groupId)
+    {
+        if (groupId is not { } id)
+            return CurrencyCode.Normalize(_currencyOptions.Default);
+
+        var currency = await _context.Groups
+            .AsNoTracking()
+            .Where(g => g.Id == id)
+            .Select(g => g.Currency)
+            .FirstOrDefaultAsync();
+
+        if (currency is null) throw new NotFoundException("Group not found");
+        return CurrencyCode.Normalize(currency);
+    }
+
+    private static string ResolveOriginalCurrency(string? requested, string groupCurrency)
+    {
+        if (requested is null) return groupCurrency;
+
+        if (!CurrencyCode.IsValid(requested))
+            throw new BadRequestException("Currency must be a 3-letter ISO 4217 code (e.g. EUR).");
+
+        return CurrencyCode.Normalize(requested);
+    }
+
     private async Task EnsureCanViewAsync(Expense expense, Guid userId)
     {
         if (expense.GroupId is { } groupId)
