@@ -7,7 +7,6 @@
 	  <UserSecretsId>cb4f4b60-1180-416d-bf20-704f2f706834</UserSecretsId>
   </PropertyGroup>
 
-	<!-- Блок, який ми додали для ігнорування тестів -->
 	<ItemGroup>
 		<Compile Remove="task2.Tests\**" />
 		<Content Remove="task2.Tests\**" />
@@ -28,6 +27,7 @@
 			<PrivateAssets>all</PrivateAssets>
 		</PackageReference>
 		<PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.0" />
+		<PackageReference Include="Microsoft.Extensions.Http.Resilience" Version="10.0.0" />
 		<PackageReference Include="Swashbuckle.AspNetCore" Version="7.2.0" />
 	</ItemGroup>
 
