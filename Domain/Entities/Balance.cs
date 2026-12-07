@@ -2,7 +2,8 @@
 
 public record BalanceResponse(
     Guid UserId,
-    decimal Balance
+    decimal Balance,
+    string? Currency = null
 );
 
 public record SettlementSuggestionResponse(

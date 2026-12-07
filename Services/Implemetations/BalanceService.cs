@@ -3,16 +3,21 @@ using task2.Data;
 using task2.Dtos;
 using task2.Services.Implemetations;
 using task2.Services.Interfaces;
+using task2.Domain;
+using task2.Exceptions;
 
 namespace task2.Services.Implementations;
 
 public class BalanceService : IBalanceService
 {
     private readonly SplitwiseDbContext _context;
+    private readonly ICurrencyRateProvider _rates;
 
-    public BalanceService(SplitwiseDbContext context)
+
+    public BalanceService(SplitwiseDbContext context, ICurrencyRateProvider rates)
     {
         _context = context;
+        _rates = rates;
     }
 
     private async Task<IEnumerable<BalanceResponse>> CalculateBalancesAsync(Guid groupId)
@@ -69,10 +74,47 @@ public class BalanceService : IBalanceService
         return balances.Select(b => new BalanceResponse(b.Key, b.Value));
     }
 
-    public async Task<IEnumerable<BalanceResponse>> GetGroupBalancesAsync(Guid groupId, Guid currentUserId)
+    public async Task<IEnumerable<BalanceResponse>> GetGroupBalancesAsync(
+    Guid groupId, Guid currentUserId, string? currency = null)
     {
         await _context.EnsureMemberAsync(groupId, currentUserId);
-        return await CalculateBalancesAsync(groupId);
+
+        if (currency is not null && !CurrencyCode.IsValid(currency))
+            throw new BadRequestException("Currency must be a 3-letter ISO 4217 code (e.g. EUR).");
+
+        var balances = (await CalculateBalancesAsync(groupId)).ToList();
+
+        var groupCurrency = await _context.Groups
+            .AsNoTracking()
+            .Where(g => g.Id == groupId)
+            .Select(g => g.Currency)
+            .FirstOrDefaultAsync();
+
+        
+        if (currency is null)
+            return balances.Select(b => b with { Currency = groupCurrency }).ToList();
+
+        if (groupCurrency is null) throw new NotFoundException("Group not found");
+
+        var target = CurrencyCode.Normalize(currency);
+        groupCurrency = CurrencyCode.Normalize(groupCurrency);
+        if (target == groupCurrency)
+            return balances.Select(b => b with { Currency = groupCurrency }).ToList();
+
+        var rate = await _rates.GetRateAsync(groupCurrency, target, DateOnly.MaxValue);
+
+        var converted = balances.Select(b => MoneyAllocator.Round2(b.Balance * rate)).ToArray();
+
+        var diff = MoneyAllocator.Round2(balances.Sum(b => b.Balance) * rate) - converted.Sum();
+        if (diff != 0 && converted.Length > 0)
+        {
+            var largest = converted.OrderByDescending(x => Math.Abs(x)).First();
+            converted[Array.IndexOf(converted, largest)] += diff;
+        }
+
+        return balances
+            .Select((b, i) => new BalanceResponse(b.UserId, converted[i], target))
+            .ToList();
     }
 
     public async Task<IEnumerable<SettlementSuggestionResponse>> GetGroupSettlementsAsync(Guid groupId, Guid currentUserId)
