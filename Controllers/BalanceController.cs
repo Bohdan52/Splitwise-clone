@@ -25,9 +25,12 @@ public class BalanceController : ControllerBase
     }
 
     [HttpGet("group/{groupId:guid}")]
-    public async Task<IActionResult> GetGroupBalances(Guid groupId)
+    [HttpGet("/api/groups/{groupId:guid}/balances")]
+    public async Task<IActionResult> GetGroupBalances(
+     Guid groupId,
+     [FromQuery] string? currency = null)
     {
-        var result = await _balanceService.GetGroupBalancesAsync(groupId, GetUserId());
+        var result = await _balanceService.GetGroupBalancesAsync(groupId, GetUserId(), currency);
         return Ok(result);
     }
 
