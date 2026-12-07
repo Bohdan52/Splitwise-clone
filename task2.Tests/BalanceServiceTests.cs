@@ -5,6 +5,8 @@ using task2.Domain.Enums;
 using task2.Exceptions;
 using task2.Services.Implementations;
 using Xunit;
+using Moq;
+using task2.Services.Interfaces;
 
 namespace task2.Tests;
 
@@ -17,6 +19,8 @@ public class BalanceServiceTests
             .Options;
         return new SplitwiseDbContext(options);
     }
+    private static BalanceService CreateService(SplitwiseDbContext context) =>
+    new BalanceService(context, new Mock<ICurrencyRateProvider>(MockBehavior.Strict).Object);
     private static (Guid groupId, Guid user1, Guid user2) SeedPizzaGroup(SplitwiseDbContext context)
     {
         var groupId = Guid.NewGuid();
@@ -54,7 +58,7 @@ public class BalanceServiceTests
     public async Task GetGroupSettlementsAsync_ShouldCalculateCorrectDebts()
     {
         var context = GetInMemoryDbContext();
-        var service = new BalanceService(context);
+        var service = CreateService(context);
         var (groupId, user1, user2) = SeedPizzaGroup(context);
 
         var settlements = await service.GetGroupSettlementsAsync(groupId, user1);
@@ -72,7 +76,7 @@ public class BalanceServiceTests
     public async Task GetGroupBalancesAsync_ShouldThrow_WhenUserIsNotMember()
     {
         var context = GetInMemoryDbContext();
-        var service = new BalanceService(context);
+        var service = CreateService(context);
         var (groupId, _, _) = SeedPizzaGroup(context);
 
         await Assert.ThrowsAsync<ForbiddenException>(
