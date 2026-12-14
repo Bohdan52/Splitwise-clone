@@ -225,7 +225,8 @@ public class ExpenseService : IExpenseService
             e.OriginalAmount,
             e.OriginalCurrency,
             e.ExchangeRate,
-            e.Currency
+            e.Currency,
+            e.ReceiptKey != null
         );
     }
 

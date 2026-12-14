@@ -236,8 +236,17 @@ namespace task2.Migrations
                     b.Property<Guid>("PaidById")
                         .HasColumnType("uuid");
 
-                    b.Property<string>("ReceiptUrl")
-                        .HasColumnType("text");
+                    b.Property<string>("ReceiptContentType")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("ReceiptFileName")
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)");
+
+                    b.Property<string>("ReceiptKey")
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)");
 
                     b.Property<int>("SplitType")
                         .HasColumnType("integer");
