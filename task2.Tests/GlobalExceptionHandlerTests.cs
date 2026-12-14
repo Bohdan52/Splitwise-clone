@@ -9,6 +9,21 @@ namespace task2.Tests;
 
 public class GlobalExceptionHandlerTests
 {
+
+    private static async Task<int> HandleStatusAsync(Exception exception)
+    {
+        var context = new DefaultHttpContext
+        {
+            RequestServices = new ServiceCollection().BuildServiceProvider()
+        };
+        context.Response.Body = new MemoryStream();
+
+        var handled = await new GlobalExceptionHandler().TryHandleAsync(context, exception, CancellationToken.None);
+
+        Assert.True(handled);
+        return context.Response.StatusCode;
+    }
+
     [Fact]
     public async Task ExternalServiceUnavailable_IsReturnedAs503ProblemDetails()
     {
@@ -32,5 +47,26 @@ public class GlobalExceptionHandlerTests
         Assert.Equal(503, json.RootElement.GetProperty("status").GetInt32());
         Assert.Contains("НБУ", json.RootElement.GetProperty("title").GetString());
         Assert.Equal("/api/expenses", json.RootElement.GetProperty("instance").GetString());
+    }
+    [Fact]
+    public async Task Forbidden_IsReturnedAs403()
+    {
+        Assert.Equal(403, await HandleStatusAsync(new ForbiddenException("no access")));
+    }
+
+    [Fact]
+    public async Task BadHttpRequest413_IsReturnedAs413()
+    {
+        var exception = new BadHttpRequestException("Request body too large.", StatusCodes.Status413PayloadTooLarge);
+
+        Assert.Equal(413, await HandleStatusAsync(exception));
+    }
+
+    [Fact]
+    public async Task InvalidDataException_IsReturnedAs413()
+    {
+        var exception = new InvalidDataException("Multipart body length limit 6291456 exceeded.");
+
+        Assert.Equal(413, await HandleStatusAsync(exception));
     }
 }

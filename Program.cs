@@ -3,18 +3,20 @@ using FluentValidation.AspNetCore;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
 using System.Text;
+using task2.Configuration;
 using task2.Data;
+using task2.Domain;
 using task2.Domain.Entities;
+using task2.Infrastructure.Storage;
 using task2.Middleware;
 using task2.Services.Implementations;
+using task2.Services.Implemetations;
 using task2.Services.Interfaces;
 using task2.Validators;
-using Microsoft.Extensions.Options;
-using task2.Configuration;
-using task2.Domain;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -62,6 +64,7 @@ builder.Services.AddScoped<IExpenseService, ExpenseService>();
 builder.Services.AddScoped<IUserService, UserService>();
 builder.Services.AddScoped<ISettlementService, SettlementService>();
 builder.Services.AddScoped<IBalanceService, BalanceService>();
+builder.Services.AddScoped<IReceiptService, ReceiptService>();
 
 // Валюти і курси НБУ
 builder.Services.AddOptions<NbuOptions>()
@@ -75,6 +78,7 @@ builder.Services.AddOptions<CurrencyOptions>()
 
 builder.Services.AddMemoryCache();
 builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddFileStorage(builder.Configuration);
 
 builder.Services.AddHttpClient<ICurrencyRateProvider, NbuRateProvider>((sp, client) =>
 {
