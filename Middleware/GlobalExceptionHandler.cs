@@ -17,6 +17,11 @@ public class GlobalExceptionHandler : IExceptionHandler
                 .GroupBy(e => e.PropertyName)
                 .ToDictionary(g => g.Key, g => g.Select(e => e.ErrorMessage).ToArray())),
 
+            BadHttpRequestException { StatusCode: StatusCodes.Status413PayloadTooLarge }
+                => (413, "Request body is too large", null),
+
+            InvalidDataException => (413, "Request body is too large", null),
+
             _ => (500, "Internal Server Error", null)
         };
 
