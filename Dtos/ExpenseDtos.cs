@@ -43,5 +43,6 @@ public record ExpenseResponse(
     decimal OriginalAmount,
     string OriginalCurrency,
     decimal ExchangeRate,
-    string GroupCurrency
+    string GroupCurrency,
+    bool HasReceipt
 );

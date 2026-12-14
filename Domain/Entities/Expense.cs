@@ -24,7 +24,9 @@ public class Expense
     public User PaidBy { get; set; } = null!;
     public Guid CreatedById { get; set; }
     public User CreatedBy { get; set; } = null!;
-    public string? ReceiptUrl { get; set; }
+    public string? ReceiptKey { get; set; }
+    public string? ReceiptContentType { get; set; }
+    public string? ReceiptFileName { get; set; }
     public SplitType SplitType { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateTime UpdatedAt { get; set; }

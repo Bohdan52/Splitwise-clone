@@ -63,6 +63,9 @@ public class SplitwiseDbContext : IdentityDbContext<User, IdentityRole<Guid>, Gu
             e.Property(x => x.OriginalCurrency).HasMaxLength(3).IsRequired();
             e.Property(x => x.ExchangeRate).HasPrecision(18, 6);
             e.Property(x => x.Category).HasMaxLength(50);
+            e.Property(x => x.ReceiptKey).HasMaxLength(512);
+            e.Property(x => x.ReceiptContentType).HasMaxLength(100);
+            e.Property(x => x.ReceiptFileName).HasMaxLength(255);
 
             e.HasOne(x => x.PaidBy).WithMany(u => u.ExpensesPaid)
                 .HasForeignKey(x => x.PaidById)
